@@ -1,1 +1,234 @@
 
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>SAN CITY</title>
+<script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#111;color:white;font-family:Arial;overflow:hidden;touch-action:none}
+canvas{display:block;width:100vw;height:100dvh;background:#55734c}
+#hud{position:fixed;top:10px;left:10px;background:#111b;padding:10px 14px;border-radius:10px;font-size:14px;pointer-events:none}
+#status{color:#8cff8c}
+#controls{position:fixed;bottom:18px;left:0;width:100%;display:flex;justify-content:space-between;padding:0 15px;pointer-events:none}
+.group{display:flex;gap:9px;pointer-events:auto}
+button{border:1px solid #ffffff55;background:#222d;color:white;border-radius:15px;font-size:17px;font-weight:bold;min-width:58px;height:58px;touch-action:none;user-select:none}
+button:active,.pressed{background:#777}
+#gas{background:#176b37}
+#brake{background:#873333}
+#enter{position:fixed;right:15px;bottom:160px;width:76px;height:48px;font-size:12px}
+#help{position:fixed;bottom:100px;left:50%;transform:translateX(-50%);font-size:11px;color:#ddd;background:#1119;padding:6px 10px;border-radius:8px;white-space:nowrap}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud">
+<b>SAN CITY</b><br>
+Oyuncu: <span id="playerName">Oyuncu</span><br>
+Durum: <span id="status">Bağlanıyor...</span><br>
+Hız: <span id="speed">0</span>
+</div>
+<div id="help">Yön tuşlarıyla hareket et</div>
+<button id="enter">ARACA BİN</button>
+<div id="controls">
+<div class="group">
+<button data-control="left">◀</button>
+<button data-control="right">▶</button>
+</div>
+<div class="group">
+<button id="brake" data-control="brake">FREN</button>
+<button id="gas" data-control="gas">GAZ</button>
+</div>
+</div>
+<script>
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+const statusText=document.getElementById("status");
+const speedText=document.getElementById("speed");
+let W=0,H=0;
+function resize(){
+ canvas.width=innerWidth*devicePixelRatio;
+ canvas.height=innerHeight*devicePixelRatio;
+ W=innerWidth;H=innerHeight;
+ ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);
+}
+addEventListener("resize",resize);resize();
+
+const me={x:1500,y:1500,a:0,vehicle:false,speed:0,name:"Oyuncu"};
+const others={};
+const keys={left:false,right:false,gas:false,brake:false};
+const socket=typeof io==="function"?io():null;
+
+if(socket){
+ socket.on("connect",()=>{
+  statusText.textContent="Çevrimiçi";
+  socket.emit("join",{name:me.name});
+ });
+ socket.on("disconnect",()=>statusText.textContent="Bağlantı kesildi");
+ socket.on("connect_error",()=>statusText.textContent="Bağlantı hatası");
+ socket.on("players",data=>{
+  Object.keys(others).forEach(k=>delete others[k]);
+  Object.assign(others,data);
+ });
+ socket.on("player_left",id=>delete others[id]);
+}else statusText.textContent="Bağlantı kurulamadı";
+
+document.querySelectorAll("[data-control]").forEach(btn=>{
+ const k=btn.dataset.control;
+ const down=e=>{e.preventDefault();keys[k]=true;btn.classList.add("pressed")};
+ const up=e=>{e.preventDefault();keys[k]=false;btn.classList.remove("pressed")};
+ btn.addEventListener("pointerdown",down);
+ btn.addEventListener("pointerup",up);
+ btn.addEventListener("pointercancel",up);
+ btn.addEventListener("lostpointercapture",up);
+});
+
+addEventListener("keydown",e=>{
+ const k=e.key.toLowerCase();
+ if(k==="arrowleft"||k==="a")keys.left=true;
+ if(k==="arrowright"||k==="d")keys.right=true;
+ if(k==="arrowup"||k==="w")keys.gas=true;
+ if(k==="arrowdown"||k==="s")keys.brake=true;
+});
+addEventListener("keyup",e=>{
+ const k=e.key.toLowerCase();
+ if(k==="arrowleft"||k==="a")keys.left=false;
+ if(k==="arrowright"||k==="d")keys.right=false;
+ if(k==="arrowup"||k==="w")keys.gas=false;
+ if(k==="arrowdown"||k==="s")keys.brake=false;
+});
+
+const car={x:1550,y:1500,a:0};
+let traffic=[],people=[];
+for(let i=0;i<16;i++){
+ traffic.push({
+ x:500+Math.random()*2000,y:500+Math.random()*2000,
+ a:Math.random()<.5?0:Math.PI/2,speed:1+Math.random()*1.2,
+ color:["#d34c40","#e1d5a2","#4d78b8","#ddd"][i%4]
+ });
+}
+for(let i=0;i<35;i++){
+ people.push({x:300+Math.random()*2400,y:300+Math.random()*2400,a:Math.random()*6.28,t:0});
+}
+function distance(a,b){return Math.hypot(a.x-b.x,a.y-b.y)}
+
+function enterCar(){
+ if(!me.vehicle&&distance(me,car)<95){
+  me.vehicle=true;me.x=car.x;me.y=car.y;me.a=car.a;
+ }else if(me.vehicle){
+  me.vehicle=false;me.speed=0;
+  me.x+=Math.cos(me.a+Math.PI/2)*45;
+  me.y+=Math.sin(me.a+Math.PI/2)*45;
+ }
+}
+document.getElementById("enter").addEventListener("pointerdown",e=>{
+ e.preventDefault();enterCar();
+});
+
+function update(){
+ if(keys.left)me.a-=me.vehicle?.045:.065;
+ if(keys.right)me.a+=me.vehicle?.045:.065;
+ if(me.vehicle){
+  if(keys.gas)me.speed=Math.min(me.speed+.13,8);
+  else if(keys.brake)me.speed=Math.max(me.speed-.18,-3);
+  else me.speed*=.96;
+  me.x+=Math.cos(me.a)*me.speed;
+  me.y+=Math.sin(me.a)*me.speed;
+ }else{
+  let move=0;
+  if(keys.gas)move=3;
+  if(keys.brake)move=-2;
+  me.x+=Math.cos(me.a)*move;
+  me.y+=Math.sin(me.a)*move;
+  me.speed=0;
+ }
+ me.x=Math.max(30,Math.min(2970,me.x));
+ me.y=Math.max(30,Math.min(2970,me.y));
+
+ traffic.forEach(c=>{
+  c.x+=Math.cos(c.a)*c.speed;c.y+=Math.sin(c.a)*c.speed;
+  if(c.x>3050)c.x=-50;if(c.x< -50)c.x=3050;
+  if(c.y>3050)c.y=-50;if(c.y< -50)c.y=3050;
+ });
+ people.forEach(p=>{
+  p.t++;
+  if(p.t>100){p.a+=(Math.random()-.5)*1.5;p.t=0}
+  p.x+=Math.cos(p.a)*.45;p.y+=Math.sin(p.a)*.45;
+ });
+ speedText.textContent=Math.abs(Math.round(me.speed*12));
+}
+
+function drawCar(x,y,a,color){
+ ctx.save();ctx.translate(x,y);ctx.rotate(a);
+ ctx.fillStyle="#151515";ctx.fillRect(-19,-12,38,24);
+ ctx.fillStyle=color;ctx.fillRect(-17,-10,34,20);
+ ctx.fillStyle="#a8d9e7";ctx.fillRect(-5,-8,12,16);
+ ctx.fillStyle="#ffe9a3";ctx.fillRect(14,-8,3,5);ctx.fillRect(14,3,3,5);
+ ctx.restore();
+}
+function drawPerson(x,y,color,name){
+ ctx.fillStyle="#111";ctx.beginPath();ctx.arc(x,y,9,0,6.28);ctx.fill();
+ ctx.fillStyle=color;ctx.beginPath();ctx.arc(x,y,6,0,6.28);ctx.fill();
+ if(name){
+  ctx.fillStyle="white";ctx.font="11px Arial";ctx.textAlign="center";
+  ctx.fillText(name,x,y-14);
+ }
+}
+function drawWorld(){
+ const camX=me.x-W/2,camY=me.y-H/2;
+ ctx.save();ctx.translate(-camX,-camY);
+ ctx.fillStyle="#638052";ctx.fillRect(0,0,3000,3000);
+
+ for(let n=0;n<3000;n+=400){
+  ctx.fillStyle="#777";ctx.fillRect(n-45,0,90,3000);ctx.fillRect(0,n-45,3000,90);
+  ctx.strokeStyle="#ddd";ctx.lineWidth=2;
+  for(let j=0;j<3000;j+=55){
+   ctx.beginPath();ctx.moveTo(n,j);ctx.lineTo(n,j+25);ctx.stroke();
+   ctx.beginPath();ctx.moveTo(j,n);ctx.lineTo(j+25,n);ctx.stroke();
+  }
+ }
+ for(let x=80;x<3000;x+=200)for(let y=80;y<3000;y+=200){
+  if((Math.floor(x/200)+Math.floor(y/200))%2===0){
+   ctx.fillStyle="#927e67";ctx.fillRect(x,y,125,125);
+   ctx.fillStyle="#b6a18a";ctx.fillRect(x+8,y+8,109,109);
+   ctx.fillStyle="#526777";
+   for(let wx=x+20;wx<x+110;wx+=35)
+   for(let wy=y+20;wy<y+110;wy+=35)ctx.fillRect(wx,wy,15,15);
+  }
+ }
+ traffic.forEach(c=>drawCar(c.x,c.y,c.a,c.color));
+ people.forEach(p=>drawPerson(p.x,p.y,"#e4b18b"));
+ if(!me.vehicle)drawCar(car.x,car.y,car.a,"#d9b42b");
+
+ for(const id in others){
+  const p=others[id];
+  if(p.vehicle)drawCar(p.x,p.y,p.a,"#42b9d0");
+  else drawPerson(p.x,p.y,"#42b9d0",p.name||"Oyuncu");
+ }
+ if(me.vehicle)drawCar(me.x,me.y,me.a,"#e4b52d");
+ else drawPerson(me.x,me.y,"#e4b52d","SEN");
+ ctx.restore();
+}
+
+let lastSend=0;
+function loop(t){
+ update();drawWorld();
+ if(socket&&socket.connected&&t-lastSend>80){
+  socket.emit("player_update",{x:me.x,y:me.y,a:me.a,vehicle:me.vehicle});
+  lastSend=t;
+ }
+ requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+setInterval(()=>{
+ const near=distance(me,car)<95;
+ document.getElementById("enter").textContent=
+ me.vehicle?"ARAÇTAN İN":near?"ARACA BİN":"ARAÇ UZAKTA";
+},200);
+</script>
+</body>
+</html>
+
